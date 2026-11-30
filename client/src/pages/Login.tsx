@@ -23,7 +23,7 @@ async function post(url: string, body: unknown) {
 
 const TITLES: Record<Mode, [string, string]> = {
   login: ['Welcome back', 'Log in to see your reports and check new addresses.'],
-  signup: ['Create your account', 'Your first 2 reports are free while early-bird spots last. No card needed.'],
+  signup: ['Create your account', 'Your first 2 reports are free. No card needed.'],
   forgot: ['Set or reset your password', 'Enter your email and we’ll send you a link. Had an account before our update? Use this to set your password — your credits are still there.'],
   reset: ['Choose a new password', 'At least 8 characters.'],
 };

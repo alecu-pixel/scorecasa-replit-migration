@@ -260,11 +260,9 @@ export class DatabaseStorage implements IStorage {
   }
 
   async upsertUserWithEarlyBirdCheck(userData: UpsertUser): Promise<{ user: User; wasNewUser: boolean; receivedEarlyBirdCredits: boolean }> {
-    const EARLY_BIRD_LIMIT = 200;
-    const EARLY_BIRD_CREDITS = 2;
-    // Baseline offset: accounts for the owner's account in production
-    // Real early bird counting starts from user #2
-    const BASELINE_USER_OFFSET = 1;
+    // Every new account starts with 2 free report credits (no longer limited to the first 200).
+    // isEarlyBird = 1 still marks accounts that received the welcome credits.
+    const WELCOME_CREDITS = 2;
 
     // Check if user already exists
     const existingUser = await this.getUser(userData.id!);
@@ -272,16 +270,9 @@ export class DatabaseStorage implements IStorage {
     let receivedEarlyBirdCredits = false;
 
     if (wasNewUser) {
-      // Count total users to check if we're still within early bird limit
-      const totalUsers = await this.getTotalUserCount();
-      const adjustedUserCount = Math.max(0, totalUsers - BASELINE_USER_OFFSET);
-      
-      if (adjustedUserCount < EARLY_BIRD_LIMIT) {
-        // Grant early bird credits
-        userData.creditBalance = EARLY_BIRD_CREDITS;
-        userData.isEarlyBird = 1;
-        receivedEarlyBirdCredits = true;
-      }
+      userData.creditBalance = WELCOME_CREDITS;
+      userData.isEarlyBird = 1;
+      receivedEarlyBirdCredits = true;
     }
 
     const [user] = await db

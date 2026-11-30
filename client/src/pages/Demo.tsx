@@ -1102,7 +1102,7 @@ export default function Demo() {
               Want this for the home you’re looking at?
             </h3>
             <p className="text-lg text-gray-400 mb-6">
-              Your first 2 reports are free while early-bird spots last. After that, 5 reports cost $10.
+              Your first 2 reports are free. After that, 5 reports cost $10.
             </p>
             <div className="flex gap-4 justify-center flex-wrap">
               <Button 

@@ -147,7 +147,7 @@ export default function Terms() {
                 <strong>Credit Packages:</strong> Credits are sold in packages at current pricing displayed on our Pricing page. Each property analysis consumes one credit. Credits never expire and can be used at any time.
               </p>
               <p className="text-muted-foreground mb-4">
-                <strong>Early Bird Program:</strong> The first 200 users to create an account receive 2 free credits automatically. This promotion is subject to change without notice.
+                <strong>Welcome Credits:</strong> Each new account receives 2 free credits automatically. This promotion is subject to change without notice.
               </p>
               <p className="text-muted-foreground mb-4">
                 <strong>Refund Policy:</strong> Credits are generally non-refundable. However, we will consider refund requests in the following circumstances:

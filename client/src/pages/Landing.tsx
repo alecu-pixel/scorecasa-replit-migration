@@ -9,7 +9,6 @@ import {
 } from 'lucide-react';
 import { FaFacebook, FaXTwitter, FaTiktok } from 'react-icons/fa6';
 import { useLocation } from 'wouter';
-import { useQuery } from '@tanstack/react-query';
 import Logo from '@/components/Logo';
 
 const REPORT_ITEMS = [
@@ -93,15 +92,6 @@ function Weights({ rows, tone }: { rows: readonly (readonly [string, number])[];
 
 export default function Landing() {
   const [, setLocation] = useLocation();
-
-  const { data: earlyBirdStats } = useQuery<{
-    totalUsers: number;
-    earlyBirdCount: number;
-    spotsRemaining: number;
-  }>({
-    queryKey: ['/api/early-bird/stats'],
-    refetchInterval: 60000,
-  });
 
   const goSignup = () => setLocation('/login?mode=signup');
 
@@ -214,8 +204,7 @@ export default function Landing() {
         </div>
       </section>
 
-      {/* Early bird */}
-      {earlyBirdStats && earlyBirdStats.spotsRemaining > 0 && (
+      {/* Free reports offer */}
         <section className="px-4 sm:px-6 py-14">
           <div className="max-w-4xl mx-auto glass-card rounded-2xl p-8 flex flex-col md:flex-row items-center gap-6 md:gap-10">
             <div className="p-4 rounded-2xl bg-purple-400/10 border border-purple-400/30">
@@ -224,8 +213,7 @@ export default function Landing() {
             <div className="flex-1 text-center md:text-left">
               <h2 className="text-2xl font-semibold text-gray-50 mb-2">Your first 2 reports are on us</h2>
               <p className="text-gray-400">
-                Create a free account and we’ll add 2 report credits. No card needed.{' '}
-                <span className="text-gray-300">{earlyBirdStats.spotsRemaining} of 200 spots left.</span>
+                Create a free account and we’ll add 2 report credits. No card needed.
               </p>
             </div>
             <Button size="lg" className="btn-gradient-purple shrink-0" onClick={goSignup} data-testid="button-claim-early-bird">
@@ -233,7 +221,6 @@ export default function Landing() {
             </Button>
           </div>
         </section>
-      )}
 
       {/* Problem — light band */}
       <section className="paper px-4 sm:px-6 py-20">
