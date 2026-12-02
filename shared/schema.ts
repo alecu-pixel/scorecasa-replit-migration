@@ -1323,6 +1323,20 @@ export interface PropertyAnalysisResult {
     typicalHomeValue: number | null;
     rentAsOf: string | null;
     valueAsOf: string | null;
+    // Zillow forecast change in typical home value over the next 12 months, percent
+    forecast12mPct?: number | null;
+    forecastAsOf?: string | null;
+    // Metro-wide market conditions (Zillow Research)
+    metro?: {
+      name: string;
+      heatIndex: number | null;
+      heatLabel: string | null;
+      homesForSale: number | null;
+      medianDaysToPending: number | null;
+      priceCutShare: number | null;
+      saleToListRatio: number | null;
+      asOf: string | null;
+    } | null;
   } | null;
   forecastData?: ForecastDisplayData | null;
   floodRisk: FloodRiskData | null;

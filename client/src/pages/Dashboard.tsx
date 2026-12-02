@@ -13,6 +13,7 @@ import MetricCard from '@/components/MetricCard';
 import DemographicsDisplay from '@/components/DemographicsDisplay';
 import WalkabilityDisplay from '@/components/WalkabilityDisplay';
 import MarketDataDisplay from '@/components/MarketDataDisplay';
+import LocalMarketDisplay from '@/components/LocalMarketDisplay';
 import SchoolsDisplay from '@/components/SchoolsDisplay';
 import MapView from '@/components/MapView';
 import PropertyListings from '@/components/PropertyListings';
@@ -764,6 +765,9 @@ export default function Dashboard() {
                 <DemographicsDisplay data={result.demographics} />
                 <WalkabilityDisplay data={result.walkability} />
                 {result.marketData && <MarketDataDisplay data={result.marketData} />}
+                {result.zipMarketIndex && (
+                  <LocalMarketDisplay data={result.zipMarketIndex} zipCode={result.marketData?.zipCode} />
+                )}
                 {result.schools && result.schools.schools.length > 0 && (
                   <SchoolsDisplay data={result.schools} />
                 )}

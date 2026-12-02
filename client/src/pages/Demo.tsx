@@ -12,6 +12,7 @@ import MetricCard from '@/components/MetricCard';
 import DemographicsDisplay from '@/components/DemographicsDisplay';
 import WalkabilityDisplay from '@/components/WalkabilityDisplay';
 import MarketDataDisplay from '@/components/MarketDataDisplay';
+import LocalMarketDisplay from '@/components/LocalMarketDisplay';
 import SchoolsDisplay from '@/components/SchoolsDisplay';
 import PropertyListings from '@/components/PropertyListings';
 import MapView from '@/components/MapView';
@@ -130,6 +131,24 @@ const demoData: PropertyAnalysisResult = {
     occupiedUnits: 8621,
     vacantUnits: 629,
     vacancyRate: 6.8,
+  },
+  zipMarketIndex: {
+    typicalRent: 3212,
+    typicalHomeValue: null,
+    rentAsOf: "2026-10-31",
+    valueAsOf: null,
+    forecast12mPct: -2.3,
+    forecastAsOf: "2026-10-31",
+    metro: {
+      name: "Austin, TX",
+      heatIndex: 25,
+      heatLabel: "Strong buyer's market",
+      homesForSale: 14091,
+      medianDaysToPending: 68,
+      priceCutShare: 0.287,
+      saleToListRatio: 0.979,
+      asOf: "2026-10-31",
+    },
   },
   forecastData: {
     homeValueForecast: {
@@ -961,6 +980,9 @@ export default function Demo() {
             <WalkabilityDisplay data={demoData.walkability} />
             {demoData.marketData && (
               <MarketDataDisplay data={demoData.marketData} />
+            )}
+            {demoData.zipMarketIndex && (
+              <LocalMarketDisplay data={demoData.zipMarketIndex} zipCode={demoData.marketData?.zipCode} />
             )}
             {demoData.schools && demoData.schools.schools.length > 0 && (
               <SchoolsDisplay data={demoData.schools} />
