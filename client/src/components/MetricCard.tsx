@@ -15,9 +15,11 @@ interface MetricCardProps {
   description: string;
   tooltip?: string;
   reasoning?: ScoreReasoning[];
+  /** No data for this section: show a dash instead of a number */
+  notScored?: boolean;
 }
 
-export default function MetricCard({ icon: Icon, title, score, description, tooltip, reasoning }: MetricCardProps) {
+export default function MetricCard({ icon: Icon, title, score, description, tooltip, reasoning, notScored }: MetricCardProps) {
   const [expanded, setExpanded] = useState(false);
 
   const getScoreColor = (score: number) => {
@@ -71,13 +73,13 @@ export default function MetricCard({ icon: Icon, title, score, description, tool
             )}
           </div>
           <div className={`text-4xl font-bold font-mono mb-2 ${getScoreColor(score)} ${getScoreGlow(score)}`} data-testid={`text-score-${title.toLowerCase().replace(/\s+/g, '-')}`}>
-            {score.toFixed(0)}
+            {notScored ? <span className="text-gray-500">—</span> : score.toFixed(0)}
           </div>
           <p className="text-sm text-gray-300 mb-3">{description}</p>
           <div className="h-2 bg-gray-800 rounded-full overflow-hidden">
             <div 
               className={`h-full transition-all duration-500 ${score >= 80 ? 'bg-gradient-to-r from-emerald-500 to-emerald-400' : score >= 60 ? 'bg-gradient-to-r from-cyan-500 to-cyan-400' : score >= 40 ? 'bg-gradient-to-r from-amber-500 to-amber-400' : 'bg-gradient-to-r from-red-500 to-red-400'}`}
-              style={{ width: `${score}%` }}
+              style={{ width: `${notScored ? 0 : score}%` }}
             />
           </div>
           

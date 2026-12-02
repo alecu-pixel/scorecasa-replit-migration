@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { TrendingUp, Users, GraduationCap, Shield, MapPin, DollarSign, LogOut, Lightbulb as Sparkles, History, Clock, ChevronDown, ChevronUp, RefreshCw, Eye, GitCompareArrows, Check, X, Star } from 'lucide-react';
+import { TrendingUp, Users, GraduationCap, Shield, MapPin, DollarSign, Briefcase, LogOut, Lightbulb as Sparkles, History, Clock, ChevronDown, ChevronUp, RefreshCw, Eye, GitCompareArrows, Check, X, Star } from 'lucide-react';
 import { FaFacebook, FaInstagram, FaXTwitter, FaTiktok } from 'react-icons/fa6';
 import { apiRequest, queryClient } from '@/lib/queryClient';
 import type { PropertyAnalysisResult, User } from '@shared/schema';
@@ -76,6 +76,8 @@ export default function Dashboard() {
   }, [isAuthenticated, authLoading, toast]);
 
   const [result, setResult] = useState<PropertyAnalysisResult | null>(null);
+  // Score sections are looked up by name, not position (the list order has changed over time)
+  const section = (label: string) => result?.scoreBreakdown.find(item => item.label === label);
   const [scoringMode, setScoringMode] = useState<'homebuyer' | 'investor'>('homebuyer');
   const [showHistory, setShowHistory] = useState(false);
   const [loadingHistoryId, setLoadingHistoryId] = useState<string | null>(null);
@@ -636,35 +638,38 @@ export default function Dashboard() {
                 <MetricCard
                   icon={TrendingUp}
                   title="Market Strength"
-                  score={result.scoreBreakdown[0].score}
-                  description="Based on days on market and market statistics"
-                  tooltip="Combines how quickly properties sell (days on market), homeownership rates, vacancy rates, property age, and high-value home concentration. Higher scores indicate a strong, stable market with low vacancy and quick sales."
-                  reasoning={result.scoreBreakdown[0].reasoning}
+                  score={section('Market Strength')?.score ?? 0}
+                  description="Zillow market pace and forecast, Census housing data, FHFA prices"
+                  tooltip="Combines how quickly homes go under contract and their sale-to-list price (Zillow, metro area), Zillow's 12-month value forecast for the ZIP, state home price growth (FHFA), and Census homeownership, year-round vacancy and housing age."
+                  reasoning={section('Market Strength')?.reasoning}
+                  notScored={section('Market Strength')?.notScored}
                 />
                 <MetricCard
                   icon={Users}
                   title="Demographic Trends"
-                  score={result.scoreBreakdown[1].score}
-                  description="Based on Census 2022-2023 ACS data"
+                  score={section('Demographic Trends')?.score ?? 0}
+                  description="Census 2020–24 survey and IRS county migration"
                   tooltip="Analyzes median household income, employment rates, education levels, and professional employment percentages. Higher scores indicate affluent, educated communities with strong job markets, which typically support better property values."
-                  reasoning={result.scoreBreakdown[1].reasoning}
+                  reasoning={section('Demographic Trends')?.reasoning}
+                  notScored={section('Demographic Trends')?.notScored}
                 />
                 <MetricCard
                   icon={GraduationCap}
                   title="School Quality"
-                  score={result.scoreBreakdown[2].score}
-                  description={result.schools?.data_source === 'schooldigger' 
+                  score={section('School Quality')?.score ?? 0}
+                  description={!result.schools ? 'No school data for this address — not scored' : result.schools?.data_source === 'schooldigger' 
                     ? `Based on SchoolDigger rankings${result.schools?.average_star_rating ? ` (${result.schools.average_star_rating.toFixed(1)}★ avg)` : ''}`
                     : "Based on Urban Institute Education Data"}
                   tooltip={result.schools?.data_source === 'schooldigger'
                     ? "Evaluates schools using SchoolDigger's official star ratings and state percentile rankings. Schools are rated 1-5 stars based on test scores and other quality metrics. Higher percentiles mean the school performs better than that percentage of schools statewide."
                     : "Evaluates schools within a 25-mile radius using Urban Institute data. The score reflects average school performance and availability of quality educational options. Good schools often correlate with family-friendly neighborhoods and strong property demand."}
-                  reasoning={result.scoreBreakdown[2].reasoning}
+                  reasoning={section('School Quality')?.reasoning}
+                  notScored={section('School Quality')?.notScored}
                 />
                 <MetricCard
                   icon={Shield}
                   title="Safety Score"
-                  score={result.scoreBreakdown[3].score}
+                  score={section('Safety Score')?.score ?? 0}
                   description={
                     result.enrichedCrimeData 
                       ? result.enrichedCrimeData.summary.headline
@@ -674,28 +679,42 @@ export default function Dashboard() {
                   }
                   tooltip={
                     result.enrichedCrimeData
-                      ? `Composite safety score from ZIP-level crime grades, state FBI statistics, and national benchmarks. Click to see detailed breakdown below.`
+                      ? result.enrichedCrimeData.zipLevelData?.available
+                        ? `Based on the crime grade for ZIP ${result.zipCode}. State and national figures are shown for comparison in the safety section below.`
+                        : `No ZIP-level crime grade is available here, so this uses the state-wide FBI rate, which describes the whole state rather than this neighbourhood.`
                       : result.crimeData
                         ? `Based on FBI Crime Data (${result.crimeData.year}). ${result.crimeData.stateName} violent crime: ${result.crimeData.violentCrimeRate.toFixed(0)}/100K. Score combines violent (60%) and property (40%) crime rates.`
                         : "Uses Census poverty rates and vacancy rates as proxy indicators for neighborhood safety."
                   }
-                  reasoning={result.scoreBreakdown[3].reasoning}
+                  reasoning={section('Safety Score')?.reasoning}
+                  notScored={section('Safety Score')?.notScored}
                 />
                 <MetricCard
                   icon={MapPin}
                   title="Walkability"
-                  score={result.scoreBreakdown[4].score}
-                  description="Based on OpenStreetMap data"
-                  tooltip="Analyzes 50+ types of nearby amenities including restaurants, shops, parks, transit stops, healthcare facilities, and entertainment. Higher scores mean residents can easily walk to essential services, which enhances quality of life and property appeal."
-                  reasoning={result.scoreBreakdown[4].reasoning}
+                  score={section('Walkability')?.score ?? 0}
+                  description="Everyday places within walking distance (OpenStreetMap)"
+                  tooltip="Scores how close everyday needs are: groceries, restaurants, shops, banks, parks, schools, health care and recreation. Places within about a 5-minute walk count fully; farther places count less and stop counting after about 15 minutes."
+                  reasoning={section('Walkability')?.reasoning}
+                  notScored={section('Walkability')?.notScored}
                 />
                 <MetricCard
                   icon={DollarSign}
                   title="Rental Potential"
-                  score={result.scoreBreakdown[5].score}
-                  description="Based on Census rent and home value data"
-                  tooltip="Calculates the rent-to-price ratio (annual rent divided by home value) and considers the balance of owner-occupied versus rental properties. The '1% rule' suggests monthly rent should be 1% of property value for good cash flow."
-                  reasoning={result.scoreBreakdown[5].reasoning}
+                  score={section('Rental Potential')?.score ?? 0}
+                  description="Zillow typical rent and home value for the ZIP"
+                  tooltip="Calculates the rent-to-price ratio (monthly rent divided by home value) and considers the balance of owner-occupied versus rental properties. The '1% rule' suggests monthly rent should be 1% of property value for good cash flow."
+                  reasoning={section('Rental Potential')?.reasoning}
+                  notScored={section('Rental Potential')?.notScored}
+                />
+                <MetricCard
+                  icon={Briefcase}
+                  title="Jobs Proximity"
+                  score={section('Jobs Proximity')?.score ?? 0}
+                  description="Census LEHD workplace jobs in this census tract"
+                  tooltip="Counts jobs located in this census tract (where people work, not where they live). More nearby jobs usually means shorter commutes and steadier housing demand."
+                  reasoning={section('Jobs Proximity')?.reasoning}
+                  notScored={section('Jobs Proximity')?.notScored}
                 />
               </div>
             </section>
