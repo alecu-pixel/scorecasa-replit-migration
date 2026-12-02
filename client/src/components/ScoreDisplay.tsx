@@ -11,6 +11,7 @@ interface ScoreBreakdownItem {
   score: number;
   weight: number;
   reasoning?: ScoreReasoning[];
+  notScored?: boolean;
 }
 
 interface ScoreDisplayProps {
@@ -41,6 +42,7 @@ function computeModeScore(breakdown: ScoreBreakdownItem[], weights: Record<strin
   let total = 0;
   let totalWeight = 0;
   for (const item of breakdown) {
+    if (item.notScored) continue; // no data: left out rather than counted as 50
     const w = weights[item.label] ?? item.weight;
     total += item.score * w;
     totalWeight += w;
@@ -222,17 +224,25 @@ export default function ScoreDisplay({ score, scoreBreakdown, onModeChange }: Sc
                   {item.label}
                 </span>
                 <span className="text-sm font-mono text-gray-500">
-                  {item.score.toFixed(0)}%{' '}
-                  <span className={`${mode === 'investor' && item.label === 'Rental Potential' ? 'text-purple-400' : 'text-gray-600'}`}>
-                    (weight: {weightPct}%)
-                  </span>
+                  {item.notScored ? (
+                    <span className="text-gray-600">No data · not scored</span>
+                  ) : (
+                    <>
+                      {item.score.toFixed(0)}%{' '}
+                      <span className={`${mode === 'investor' && item.label === 'Rental Potential' ? 'text-purple-400' : 'text-gray-600'}`}>
+                        (weight: {weightPct}%)
+                      </span>
+                    </>
+                  )}
                 </span>
               </div>
               <div className="h-2 bg-gray-800 rounded-full overflow-hidden">
-                <div
-                  className={`h-full transition-all duration-500 ${getBarColor(item.score)}`}
-                  style={{ width: `${item.score}%` }}
-                />
+                {!item.notScored && (
+                  <div
+                    className={`h-full transition-all duration-500 ${getBarColor(item.score)}`}
+                    style={{ width: `${item.score}%` }}
+                  />
+                )}
               </div>
 
               {isExpanded && hasReasoning && (

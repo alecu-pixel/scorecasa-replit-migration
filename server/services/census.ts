@@ -23,6 +23,7 @@ export async function getCensusData(zipCode: string): Promise<CensusData> {
     'B17001_001E', // Total population for poverty calculation
     'B25004_008E', // Vacant for "other reasons" (abandonment indicator)
     'B25002_003E', // Total vacant housing units
+    'B25004_006E', // Vacant: seasonal, recreational or occasional use (e.g. winter homes)
     
     // Rental & Investment Data (Priority 1)
     'B25064_001E', // Median gross rent
@@ -83,6 +84,7 @@ export async function getCensusData(zipCode: string): Promise<CensusData> {
   const povertyTotal = parseInt(values[idx++]) || 1;
   const vacantOther = parseInt(values[idx++]) || 0;
   const totalVacant = parseInt(values[idx++]) || 0;
+  const seasonalVacant = parseInt(values[idx++]) || 0;
   
   // Rental & investment data
   const medianRent = parseInt(values[idx++]) || 0;
@@ -108,6 +110,9 @@ export async function getCensusData(zipCode: string): Promise<CensusData> {
   const povertyRate = (povertyPopulation / povertyTotal) * 100;
   const vacancyRate = housingUnits > 0 ? (totalVacant / housingUnits) * 100 : 0;
   const abandonmentRate = totalVacant > 0 ? (vacantOther / totalVacant) * 100 : 0;
+  // Seasonal homes (snowbirds, cabins) are counted as vacant but are not a sign of weak demand
+  const yearRoundVacancyRate = housingUnits > 0 ? (Math.max(0, totalVacant - seasonalVacant) / housingUnits) * 100 : 0;
+  const seasonalHomePct = housingUnits > 0 ? (seasonalVacant / housingUnits) * 100 : 0;
   
   // Owner/renter percentages - return 0 if no occupancy data (null would break calculations)
   const totalOccupied = ownerOccupied + renterOccupied;
@@ -134,6 +139,8 @@ export async function getCensusData(zipCode: string): Promise<CensusData> {
     // Crime proxy metrics
     povertyRate: parseFloat(povertyRate.toFixed(1)),
     vacancyRate: parseFloat(vacancyRate.toFixed(1)),
+    yearRoundVacancyRate: parseFloat(yearRoundVacancyRate.toFixed(1)),
+    seasonalHomePct: parseFloat(seasonalHomePct.toFixed(1)),
     abandonmentRate: parseFloat(abandonmentRate.toFixed(1)),
     
     // Rental & investment metrics
@@ -152,18 +159,29 @@ export async function getCensusData(zipCode: string): Promise<CensusData> {
   };
 }
 
-export async function getCensusGrowthData(zipCode: string): Promise<GrowthData> {
-  // Compare 2023 (2019-2023 data) vs 2024 (2020-2024 data) for 1-year growth
-  // Note: Older years require state specification which we don't have from ZIP alone
-  const year1 = 2023;
+const STATE_FIPS: Record<string, string> = {
+  AL: '01', AK: '02', AZ: '04', AR: '05', CA: '06', CO: '08', CT: '09', DE: '10', DC: '11', FL: '12',
+  GA: '13', HI: '15', ID: '16', IL: '17', IN: '18', IA: '19', KS: '20', KY: '21', LA: '22', ME: '23',
+  MD: '24', MA: '25', MI: '26', MN: '27', MS: '28', MO: '29', MT: '30', NE: '31', NV: '32', NH: '33',
+  NJ: '34', NM: '35', NY: '36', NC: '37', ND: '38', OH: '39', OK: '40', OR: '41', PA: '42', RI: '44',
+  SC: '45', SD: '46', TN: '47', TX: '48', UT: '49', VT: '50', VA: '51', WA: '53', WV: '54', WI: '55', WY: '56',
+};
+
+export async function getCensusGrowthData(zipCode: string, stateAbbr?: string | null): Promise<GrowthData> {
+  // True 5-year change: the 2015-2019 survey vs the 2020-2024 survey (no overlapping years).
+  // The 2019 release needs the state in the query; without it, fall back to 2019-2023 vs 2020-2024,
+  // which overlaps by four years and so only reflects about one year of change.
+  const stateFips = stateAbbr ? STATE_FIPS[stateAbbr.toUpperCase()] : undefined;
+  const year1 = stateFips ? 2019 : 2023;
   const year2 = 2024;
+  const key = process.env.CENSUS_API_KEY ? `&key=${process.env.CENSUS_API_KEY}` : '';
   
   const variables = 'B19013_001E,B01003_001E,B25001_001E'; // Income, Population, Housing
   
   console.log(`Fetching growth data for ZIP ${zipCode}: ${year1} vs ${year2}`);
   
   const [response1, response2] = await Promise.all([
-    fetch(`https://api.census.gov/data/${year1}/acs/acs5?get=${variables}&for=zip%20code%20tabulation%20area:${zipCode}${process.env.CENSUS_API_KEY ? `&key=${process.env.CENSUS_API_KEY}` : ''}`),
+    fetch(`https://api.census.gov/data/${year1}/acs/acs5?get=${variables}&for=zip%20code%20tabulation%20area:${zipCode}${year1 === 2019 ? `&in=state:${stateFips}` : ''}${key}`),
     fetch(`https://api.census.gov/data/${year2}/acs/acs5?get=${variables}&for=zip%20code%20tabulation%20area:${zipCode}${process.env.CENSUS_API_KEY ? `&key=${process.env.CENSUS_API_KEY}` : ''}`)
   ]);
 
@@ -199,13 +217,18 @@ export async function getCensusGrowthData(zipCode: string): Promise<GrowthData> 
   const housing1 = parseInt(data1[1][2]) || 0;
   const housing2 = parseInt(data2[1][2]) || 0;
 
-  const incomeGrowth = income1 > 0 ? ((income2 - income1) / income1) * 100 : 0;
+  // Census incomes are in each survey's own dollars, so remove inflation (CPI-U annual averages:
+  // 2019 = 255.657, 2023 = 304.702, 2024 = 313.689) to show real income change.
+  const cpi: Record<number, number> = { 2019: 255.657, 2023: 304.702, 2024: 313.689 };
+  const inflation = cpi[year1] && cpi[year2] ? cpi[year2] / cpi[year1] : 1;
+  const incomeGrowth = income1 > 0 ? ((income2 / inflation - income1) / income1) * 100 : 0;
   const popGrowth = pop1 > 0 ? ((pop2 - pop1) / pop1) * 100 : 0;
   const housingGrowth = housing1 > 0 ? ((housing2 - housing1) / housing1) * 100 : 0;
 
   return {
     populationGrowth5yr: parseFloat(popGrowth.toFixed(1)),
     incomeGrowth5yr: parseFloat(incomeGrowth.toFixed(1)),
-    housingGrowth5yr: parseFloat(housingGrowth.toFixed(1))
+    housingGrowth5yr: parseFloat(housingGrowth.toFixed(1)),
+    growthPeriod: year1 === 2019 ? '2015–19 vs 2020–24 Census surveys' : '2019–23 vs 2020–24 Census surveys (about 1 year of change)',
   };
 }

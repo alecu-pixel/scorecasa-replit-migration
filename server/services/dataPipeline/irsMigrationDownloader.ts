@@ -4,11 +4,11 @@ import { eq, desc } from 'drizzle-orm';
 import { parse } from 'csv-parse/sync';
 import type { IRSNetMigrationData } from '@shared/schema';
 
-// IRS county-to-county migration data (tax year 2021, published 2023)
-// Format: state_code_dest, county_code_dest, state_code_orig, county_code_orig, n1 (returns), n2 (exemptions), agi
-const IRS_INFLOW_URL = 'https://www.irs.gov/pub/irs-soi/countyinflow2021.csv';
-const IRS_OUTFLOW_URL = 'https://www.irs.gov/pub/irs-soi/countyoutflow2021.csv';
-const TAX_YEAR = 2021;
+// IRS county-to-county migration data: moves between filing years 2023 and 2024 (latest published).
+// Columns: y2_statefips, y2_countyfips, y1_statefips, y1_countyfips, ..., n1 (returns), n2 (people), agi
+const IRS_INFLOW_URL = 'https://www.irs.gov/pub/irs-soi/countyinflow2324.csv';
+const IRS_OUTFLOW_URL = 'https://www.irs.gov/pub/irs-soi/countyoutflow2324.csv';
+const TAX_YEAR = 2024;
 
 const STATE_CODE_TO_ABBR: Record<string, string> = {
   '01': 'AL', '02': 'AK', '04': 'AZ', '05': 'AR', '06': 'CA',
@@ -88,34 +88,42 @@ export async function downloadIrsMigrationData(): Promise<{ success: boolean; re
     const inflowMap = new Map<string, { count: number; agi: number; name: string; state: string }>();
     const outflowMap = new Map<string, { count: number; agi: number; name: string; state: string }>();
 
-    function parseRows(csvText: string, map: typeof inflowMap, targetIsDestination: boolean) {
+    const nonMigrants = new Map<string, number>();
+
+    // Each county has a summary row "Total Migration-US and Foreign" (other-side state code 96).
+    // Only that row is used: summing every row double-counted the sub-totals and included the
+    // "Non-migrants" row (everyone who did not move), which made inflows look like ~2M households.
+    // Inflow file: the county is y2 (destination), the summary row has y1_statefips = 96.
+    // Outflow file: the county is y1 (origin), the summary row has y2_statefips = 96.
+    function parseRows(csvText: string, map: typeof inflowMap, isInflow: boolean) {
       const rows = parse(csvText, {
         columns: true,
+        bom: true,
         skip_empty_lines: true,
         relax_column_count: true,
       });
 
-      for (const row of rows) {
-        // IRS format (inflow file): y2_state, y2_county (destination), y1_state, y1_county (origin)
-        // For inflow: destination = the county receiving migrants
-        // For outflow: origin = the county losing migrants
-        const destStateFips = String(row.y2_statefips || row.y2_state || '').trim().padStart(2, '0');
-        const destCountyFips = String(row.y2_countyfips || row.y2_county || '').trim().padStart(3, '0');
-        const n1 = parseInt(row.n1 || '0') || 0; // number of returns (households)
+      const self = isInflow ? 'y2' : 'y1';
+      const other = isInflow ? 'y1' : 'y2';
+      for (const row of rows as any[]) {
+        // "Non-migrants" row (same county both years): kept to size the county
+        if (isInflow && row.y1_statefips === row.y2_statefips && row.y1_countyfips === row.y2_countyfips) {
+          const stay = parseInt(row.n1 || '0');
+          if (Number.isFinite(stay) && stay > 0) nonMigrants.set(`${String(row.y2_statefips).padStart(2, '0')}${String(row.y2_countyfips).padStart(3, '0')}`, stay);
+          continue;
+        }
+        if (String(row[`${other}_statefips`] || '').trim() !== '96') continue;
+        const stateFips = String(row[`${self}_statefips`] || '').trim().padStart(2, '0');
+        const countyFips = String(row[`${self}_countyfips`] || '').trim().padStart(3, '0');
+        if (!stateFips || stateFips === '00' || countyFips === '000') continue;
+        const n1 = parseInt(row.n1 || '0'); // number of returns (≈ households); -1 = suppressed
+        if (!Number.isFinite(n1) || n1 < 0) continue;
         const agi = parseFloat(row.agi || '0') || 0;
-        const countyName = row.y2_countyname || row.countyname || '';
+        const rawName = String(row[`${other}_countyname`] || '');
+        const countyName = rawName.replace(/\s*Total Migration.*$/i, '').trim();
 
-        if (!destStateFips || destStateFips === '00' || destCountyFips === '000') continue;
-        if (destStateFips === '96' || destStateFips === '97' || destStateFips === '98' || destStateFips === '57') continue;
-
-        const fips = `${destStateFips}${destCountyFips}`;
-        const stateAbbr = STATE_CODE_TO_ABBR[destStateFips] || destStateFips;
-
-        const existing = map.get(fips) || { count: 0, agi: 0, name: countyName, state: stateAbbr };
-        existing.count += n1;
-        existing.agi += agi;
-        if (!existing.name && countyName) existing.name = countyName;
-        map.set(fips, existing);
+        const fips = `${stateFips}${countyFips}`;
+        map.set(fips, { count: n1, agi, name: countyName, state: STATE_CODE_TO_ABBR[stateFips] || stateFips });
       }
     }
 
@@ -134,6 +142,7 @@ export async function downloadIrsMigrationData(): Promise<{ success: boolean; re
       netMigration: number;
       inflowAgi: number | null;
       outflowAgi: number | null;
+      households: number | null;
     }> = [];
 
     for (const fips of allFips) {
@@ -154,6 +163,8 @@ export async function downloadIrsMigrationData(): Promise<{ success: boolean; re
         netMigration: (inflow?.count || 0) - (outflow?.count || 0),
         inflowAgi: inflow?.agi || null,
         outflowAgi: outflow?.agi || null,
+        // Households filing in the county in year 2 (stayed + moved in)
+        households: nonMigrants.has(fips) ? nonMigrants.get(fips)! + (inflow?.count || 0) : null,
       });
     }
 
@@ -199,25 +210,34 @@ export async function queryIRSMigration(countyFips: string): Promise<IRSNetMigra
     const outflow = row.grossOutflow ?? 0;
 
     let signal: IRSNetMigrationData['migrationSignal'] = 'neutral';
-    let migrationLabel = 'Neutral Migration';
+    let migrationLabel = 'Balanced Migration';
 
-    if (net > 2000) { signal = 'strong_inbound'; migrationLabel = 'Strong Inbound Migration'; }
-    else if (net > 500) { signal = 'moderate_inbound'; migrationLabel = 'Moderate Inbound Migration'; }
-    else if (net < -2000) { signal = 'strong_outbound'; migrationLabel = 'Strong Outbound Migration'; }
-    else if (net < -500) { signal = 'moderate_outbound'; migrationLabel = 'Moderate Outbound Migration'; }
+    // Judge by net migration as a share of the county's households, so a big county isn't
+    // called "strong" for a change that is tiny relative to its size.
+    const households = (row as any).households as number | null;
+    const ratePct = households && households > 0 ? (net / households) * 100 : null;
+    if (ratePct !== null) {
+      if (ratePct >= 1) { signal = 'strong_inbound'; migrationLabel = 'Strong Inbound Migration'; }
+      else if (ratePct >= 0.3) { signal = 'moderate_inbound'; migrationLabel = 'Moderate Inbound Migration'; }
+      else if (ratePct <= -1) { signal = 'strong_outbound'; migrationLabel = 'Strong Outbound Migration'; }
+      else if (ratePct <= -0.3) { signal = 'moderate_outbound'; migrationLabel = 'Moderate Outbound Migration'; }
+    }
 
+    const yearSpan = `${row.taxYear - 1}–${row.taxYear}`;
+    const rateOnly = ratePct !== null ? `${ratePct > 0 ? '+' : ''}${ratePct.toFixed(1)}% of households` : '';
+    const rateText = rateOnly ? ` (${rateOnly})` : '';
+    const netText = `${net >= 0 ? '+' : '−'}${Math.abs(net).toLocaleString()}`;
     let insight = '';
-    const netAbs = Math.abs(net);
     if (signal === 'strong_inbound') {
-      insight = `This county is experiencing strong population inflow — net +${netAbs.toLocaleString()} households/year moved in (${inflow.toLocaleString()} in vs ${outflow.toLocaleString()} out). Strong inbound migration is a leading indicator of rising housing demand.`;
+      insight = `Between ${yearSpan}, ${inflow.toLocaleString()} households moved into this county and ${outflow.toLocaleString()} moved out: net ${netText}${rateText}. Strong inbound migration tends to support housing demand.`;
     } else if (signal === 'moderate_inbound') {
-      insight = `This county has moderate positive net migration — net +${netAbs.toLocaleString()} households/year. This suggests growing housing demand over time.`;
+      insight = `Between ${yearSpan}, net ${netText} households moved into this county${rateText}. Modest inbound migration supports housing demand.`;
     } else if (signal === 'strong_outbound') {
-      insight = `This county is losing residents — net -${netAbs.toLocaleString()} households/year moved out. Population outflow can soften long-term housing demand.`;
+      insight = `Between ${yearSpan}, net ${netText} households left this county${rateText}. Sustained outflow can soften housing demand.`;
     } else if (signal === 'moderate_outbound') {
-      insight = `This county has modest negative net migration (-${netAbs.toLocaleString()} households/year). Some population loss but not dramatic.`;
+      insight = `Between ${yearSpan}, net ${netText} households left this county${rateText}. A modest outflow, not dramatic.`;
     } else {
-      insight = `This county has roughly balanced migration — ${inflow.toLocaleString()} households moved in and ${outflow.toLocaleString()} moved out, suggesting a stable population base.`;
+      insight = `Between ${yearSpan}, ${inflow.toLocaleString()} households moved in and ${outflow.toLocaleString()} moved out (net ${netText}${rateOnly ? `, ${rateOnly}` : ''}): roughly balanced.`;
     }
 
     return {
@@ -231,7 +251,7 @@ export async function queryIRSMigration(countyFips: string): Promise<IRSNetMigra
       migrationSignal: signal,
       migrationLabel,
       insight,
-      dataSource: `IRS Statistics of Income — Migration Data (Tax Year ${row.taxYear})`,
+      dataSource: `IRS Statistics of Income — county migration, filing years ${row.taxYear - 1}–${row.taxYear}`,
     };
   } catch (error: any) {
     console.error('[IRS Migration Query] Error:', error.message);

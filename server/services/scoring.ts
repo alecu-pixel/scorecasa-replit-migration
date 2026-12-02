@@ -30,6 +30,11 @@ interface ScoreCalculationInput {
   redfinData?: RedfinMarketHeatData | null;
   irsMigrationData?: IRSNetMigrationData | null;
   jobsProximityData?: JobsProximityData | null;
+  /** Zillow metro the ZIP belongs to, for labelling metro-wide figures */
+  metroName?: string | null;
+  /** ZIP-level crime grade (0-100) and letter, when the crime provider covers the ZIP */
+  zipCrimeScore?: number | null;
+  zipCrimeGrade?: string | null;
 }
 
 export function calculateInvestmentScore(data: ScoreCalculationInput): {
@@ -41,13 +46,15 @@ export function calculateInvestmentScore(data: ScoreCalculationInput): {
   const walkReasoning: ScoreReasoning[] = [{
     factor: 'Nearby Amenities',
     value: `${data.walkability.amenities.length} found`,
-    benchmark: '15-30+ within walking distance',
-    impact: `Walk Score: ${data.walkability.walkScore}/100`,
+    benchmark: "Groceries, dining, shops, park, school and health care within a 5-20 minute walk",
+    impact: `Walkability: ${data.walkability.walkScore}/100`,
     explanation: data.walkability.walkScore >= 70
       ? `${data.walkability.amenities.length} amenities nearby makes this a very walkable area — grocery stores, restaurants, and services are easily accessible on foot`
       : data.walkability.walkScore >= 50
         ? `${data.walkability.amenities.length} nearby amenities provide moderate walkability — some errands can be done on foot`
-        : `Only ${data.walkability.amenities.length} amenities nearby means most errands require a car`
+        : data.walkability.walkScore >= 25
+          ? 'Some everyday places are within walking distance, but most errands need a car'
+          : 'Most everyday places are more than a 15-minute walk away, so errands need a car'
   }];
   
   let schoolQuality = 50;
@@ -140,22 +147,37 @@ export function calculateInvestmentScore(data: ScoreCalculationInput): {
       factor: 'School Data',
       value: 'Not available',
       benchmark: 'N/A',
-      impact: 'Default score: 50/100',
-      explanation: 'No school data available for this area — using baseline default score'
+      impact: 'Not scored',
+      explanation: 'School data is not available for this address, so schools are left out of the overall score instead of being given a made-up value.'
     });
   }
   
-  const marketResult = calculateMarketStrength(data.propertyListings, data.marketData, data.demographics, data.forecasts, data.fhfaData, data.redfinData);
+  const marketResult = calculateMarketStrength(data.propertyListings, data.marketData, data.demographics, data.forecasts, data.fhfaData, data.metroName);
   
-  const safetyResult = data.crimeData 
-    ? { score: data.crimeData.safetyScore, reasoning: [{
-        factor: 'FBI Crime Data',
-        value: `Safety Score: ${data.crimeData.safetyScore}/100`,
-        benchmark: '70+ = safe, 85+ = very safe',
-        impact: `Score: ${data.crimeData.safetyScore}/100`,
-        explanation: data.crimeData.safetyScore >= 80 ? `FBI crime statistics indicate this is a safe area with low crime rates` : data.crimeData.safetyScore >= 60 ? `Crime rates are moderate — some areas for concern but generally manageable` : `Elevated crime rates in this area warrant careful consideration`
-      }] as ScoreReasoning[] }
-    : calculateSafetyScore(data.demographics);
+  // Safety: the ZIP-level crime grade when available. A state-wide rate says little about one
+  // neighbourhood, so it is only used (and labelled as such) when there is no ZIP grade.
+  let safetyResult: { score: number; reasoning: ScoreReasoning[] };
+  if (data.zipCrimeScore != null) {
+    const sc = Math.round(data.zipCrimeScore);
+    safetyResult = { score: sc, reasoning: [{
+      factor: 'ZIP Crime Grade',
+      value: `${data.zipCrimeGrade ? `Grade ${data.zipCrimeGrade}, ` : ''}${sc}/100`,
+      benchmark: '70+ = safe, 85+ = very safe',
+      impact: `Score: ${sc}/100`,
+      explanation: sc >= 80 ? 'Crime in this ZIP code is low compared with other areas' : sc >= 60 ? 'Crime in this ZIP code is moderate' : 'Crime in this ZIP code is above average — worth checking local police data for the specific street',
+    }] };
+  } else if (data.crimeData) {
+    const sc = data.crimeData.safetyScore;
+    safetyResult = { score: sc, reasoning: [{
+      factor: `State-wide Crime Rate (${data.crimeData.stateName || data.crimeData.stateAbbr}, FBI ${data.crimeData.year})`,
+      value: `${sc}/100`,
+      benchmark: '70+ = safe, 85+ = very safe',
+      impact: `Score: ${sc}/100`,
+      explanation: 'No ZIP-level crime grade is available here, so this uses the state-wide FBI rate. It describes the whole state, not this neighbourhood.',
+    }] };
+  } else {
+    safetyResult = calculateSafetyScore(data.demographics);
+  }
   
   const rentalResult = calculateRentalPotential(data.demographics, data.propertyListings, data.marketData, data.forecasts);
   
@@ -164,16 +186,18 @@ export function calculateInvestmentScore(data: ScoreCalculationInput): {
   const scoreBreakdown: ScoreBreakdown[] = [
     { label: 'Market Strength', score: marketResult.score, weight: 0.22, reasoning: marketResult.reasoning },
     { label: 'Demographic Trends', score: demographicResult.score, weight: 0.18, reasoning: demographicResult.reasoning },
-    { label: 'School Quality', score: schoolQuality, weight: 0.20, reasoning: schoolReasoning },
+    { label: 'School Quality', score: schoolQuality, weight: 0.20, reasoning: schoolReasoning, ...(data.schools ? {} : { notScored: true }) },
     { label: 'Safety Score', score: safetyResult.score, weight: 0.14, reasoning: safetyResult.reasoning },
-    { label: 'Jobs Proximity', score: jobsResult.score, weight: 0.08, reasoning: jobsResult.reasoning },
+    { label: 'Jobs Proximity', score: jobsResult.score, weight: 0.08, reasoning: jobsResult.reasoning, ...(data.jobsProximityData ? {} : { notScored: true }) },
     { label: 'Walkability', score: walkabilityScore, weight: 0.10, reasoning: walkReasoning },
     { label: 'Rental Potential', score: rentalResult.score, weight: 0.08, reasoning: rentalResult.reasoning },
   ];
 
-  const finalScore = scoreBreakdown.reduce((total, item) => {
-    return total + (item.score * item.weight);
-  }, 0) / 10;
+  // Sections without data are left out and the remaining weights are scaled up,
+  // instead of counting a placeholder 50.
+  const scored = scoreBreakdown.filter(item => !item.notScored);
+  const usedWeight = scored.reduce((t, item) => t + item.weight, 0) || 1;
+  const finalScore = scored.reduce((total, item) => total + item.score * item.weight, 0) / usedWeight / 10;
 
   return {
     finalScore: parseFloat(finalScore.toFixed(1)),
@@ -251,33 +275,29 @@ function calculateDemographicScore(demographics: CensusData & GrowthData, irsMig
   else if (avgGrowth > 2) growthPoints = 4;
   else if (avgGrowth < -5) growthPoints = -10;
   score += growthPoints;
+  const period = demographics.growthPeriod || 'Census surveys';
+  const fiveYear = period.startsWith('2015');
   reasoning.push({
-    factor: '5-Year Growth Trends',
+    factor: fiveYear ? '5-Year Growth Trends' : 'Recent Growth Trends',
     value: `${avgGrowth.toFixed(1)}% avg`,
-    benchmark: '2-10%+ (population, income, housing)',
+    benchmark: fiveYear ? '2-10%+ over 5 years (population, income, housing)' : 'Change between overlapping Census surveys',
     impact: growthPoints >= 0 ? `+${growthPoints} of 10 pts` : `${growthPoints} pts (penalty)`,
-    explanation: `Population grew ${demographics.populationGrowth5yr.toFixed(1)}%, incomes changed ${demographics.incomeGrowth5yr.toFixed(1)}%, housing stock changed ${demographics.housingGrowth5yr.toFixed(1)}% over 5 years. ${avgGrowth > 5 ? 'Strong growth signals rising demand' : avgGrowth > 0 ? 'Modest growth indicates a stable market' : 'Declining trends suggest weakening demand'}`
+    explanation: `Population changed ${demographics.populationGrowth5yr.toFixed(1)}%, median income ${demographics.incomeGrowth5yr.toFixed(1)}% (after inflation) and housing stock ${demographics.housingGrowth5yr.toFixed(1)}% (${period}). ${avgGrowth > 5 ? 'Strong growth signals rising demand' : avgGrowth > 0 ? 'Modest growth indicates a stable market' : 'Declining trends suggest weakening demand'}`
   });
 
   // IRS SOI Migration Data — net household migration signal
   if (irsMigration) {
     const net = irsMigration.netMigration;
-    let migrationPoints = 0;
-    if (net > 2000) migrationPoints = 12;
-    else if (net > 1000) migrationPoints = 9;
-    else if (net > 500) migrationPoints = 6;
-    else if (net > 100) migrationPoints = 3;
-    else if (net < -2000) migrationPoints = -12;
-    else if (net < -1000) migrationPoints = -9;
-    else if (net < -500) migrationPoints = -6;
-    else if (net < -100) migrationPoints = -3;
+    // Points follow the size-adjusted signal (net movers as a share of the county's households)
+    const pointsBySignal: Record<string, number> = { strong_inbound: 10, moderate_inbound: 5, neutral: 0, moderate_outbound: -5, strong_outbound: -10 };
+    const migrationPoints = pointsBySignal[irsMigration.migrationSignal] ?? 0;
     score += migrationPoints;
     const netDir = net > 0 ? `+${net.toLocaleString()}` : net.toLocaleString();
     reasoning.push({
-      factor: 'IRS Population Migration',
-      value: `${netDir} households/yr net`,
-      benchmark: '+500 = positive, -500 = negative signal',
-      impact: migrationPoints >= 0 ? `+${migrationPoints} of 12 pts` : `${migrationPoints} pts (penalty)`,
+      factor: `County Migration (${irsMigration.countyName}, IRS ${irsMigration.taxYear - 1}–${irsMigration.taxYear})`,
+      value: `${netDir} households net (${irsMigration.migrationLabel})`,
+      benchmark: '+1% of households/yr = strong inflow, -1% = strong outflow',
+      impact: migrationPoints >= 0 ? `+${migrationPoints} of 10 pts` : `${migrationPoints} pts (penalty)`,
       explanation: irsMigration.insight,
     });
   }
@@ -291,13 +311,17 @@ function calculateMarketStrength(
   demographics: CensusData & GrowthData,
   forecasts?: ForecastData | null,
   fhfaData?: FHFAAppreciationData | null,
-  redfinData?: RedfinMarketHeatData | null
+  metroName?: string | null
 ): { score: number; reasoning: ScoreReasoning[] } {
   let totalScore = 0;
   let maxPossibleScore = 0;
   const reasoning: ScoreReasoning[] = [];
+  const metroLabel = metroName ? `${metroName} metro` : 'metro area';
+  const hasMetroPace = forecasts?.marketVelocity?.daysToPending != null;
   
-  if (propertyListings?.avg_days_on_market !== null && propertyListings?.avg_days_on_market !== undefined) {
+  // Fallback only: the average age of today's listings is not how fast homes sell, so it is used
+  // (and labelled honestly) only when Zillow's days-to-contract figure is not available.
+  if (!hasMetroPace && propertyListings?.avg_days_on_market !== null && propertyListings?.avg_days_on_market !== undefined) {
     const dom = propertyListings.avg_days_on_market;
     let domScore = 0;
     if (dom < 15) domScore = 30;
@@ -309,11 +333,11 @@ function calculateMarketStrength(
     totalScore += domScore;
     maxPossibleScore += 30;
     reasoning.push({
-      factor: 'Average Days on Market',
+      factor: 'Average Age of Current Listings',
       value: `${dom} days`,
       benchmark: '<30 days = hot, 30-60 = healthy, >90 = slow',
       impact: `${domScore} of 30 pts`,
-      explanation: dom < 30 ? `Properties sell in just ${dom} days on average — strong buyer demand is driving quick sales` : dom < 60 ? `Properties spend ${dom} days on market, indicating healthy but not frenzied demand` : `Properties linger ${dom} days on average, suggesting weaker demand or overpricing in this market`
+      explanation: `Homes listed for sale nearby right now have been on the market ${dom} days on average (from ${propertyListings.total_count ?? 'current'} listings). ${dom < 30 ? 'Listings are moving quickly.' : dom < 60 ? 'A normal pace.' : 'Listings are sitting for a while, which suggests slower demand or high asking prices.'}`
     });
   }
 
@@ -351,12 +375,14 @@ function calculateMarketStrength(
     else if (vacancy < 18) vacancyScore = 4;
     totalScore += vacancyScore;
     maxPossibleScore += 25;
+    const seasonal = demographics.seasonalHomePct;
+    const seasonalNote = seasonal && seasonal >= 2 ? ` Seasonal homes (${seasonal.toFixed(1)}% of all homes, e.g. winter residents) are not counted as vacant here.` : '';
     reasoning.push({
-      factor: 'Vacancy Rate',
+      factor: 'Year-round Vacancy Rate',
       value: `${vacancy.toFixed(1)}%`,
       benchmark: '<5% = tight, 5-10% = healthy, >12% = concerning',
       impact: `${vacancyScore} of 25 pts`,
-      explanation: vacancy < 5 ? `Very low vacancy rate of ${vacancy.toFixed(1)}% means strong housing demand — properties don't sit empty` : vacancy < 10 ? `Vacancy rate of ${vacancy.toFixed(1)}% is within healthy range for most markets` : `Elevated vacancy rate of ${vacancy.toFixed(1)}% suggests oversupply or declining demand in this area`
+      explanation: (vacancy < 5 ? `Very low vacancy of ${vacancy.toFixed(1)}% means strong housing demand.` : vacancy < 10 ? `Vacancy of ${vacancy.toFixed(1)}% is within the healthy range.` : `Vacancy of ${vacancy.toFixed(1)}% is high, suggesting oversupply or weak demand.`) + seasonalNote + ' Census 2020–24 survey.'
     });
   }
 
@@ -413,7 +439,7 @@ function calculateMarketStrength(
     totalScore += forecastScore;
     maxPossibleScore += 15;
     reasoning.push({
-      factor: '1-Year Home Value Forecast',
+      factor: '12-Month Home Value Forecast (Zillow, ZIP)',
       value: `${forecast >= 0 ? '+' : ''}${forecast.toFixed(1)}%`,
       benchmark: '3-8%+ growth = strong appreciation',
       impact: `${forecastScore} of 15 pts`,
@@ -433,7 +459,7 @@ function calculateMarketStrength(
     totalScore += velocityScore;
     maxPossibleScore += 10;
     reasoning.push({
-      factor: 'Market Velocity (Days to Pending)',
+      factor: `Days to Go Under Contract (Zillow, ${metroLabel})`,
       value: `${daysToPending} days`,
       benchmark: '<15 = fast, 15-30 = moderate, 30+ = slow',
       impact: `${velocityScore} of 10 pts`,
@@ -453,7 +479,7 @@ function calculateMarketStrength(
     totalScore += ratioScore;
     maxPossibleScore += 10;
     reasoning.push({
-      factor: 'Sale-to-List Price Ratio',
+      factor: `Sale-to-List Price Ratio (Zillow, ${metroLabel})`,
       value: `${(ratio * 100).toFixed(1)}%`,
       benchmark: '98-102% = balanced, 100%+ = seller advantage',
       impact: `${ratioScore} of 10 pts`,
@@ -474,37 +500,14 @@ function calculateMarketStrength(
     else fhfaScore = 0;
     totalScore += fhfaScore;
     maxPossibleScore += 15;
-    const vsUs = fhfaData.us5yr !== null ? ` (US: +${fhfaData.us5yr.toFixed(0)}%)` : '';
+    const signed = (v: number) => `${v >= 0 ? '+' : ''}${v.toFixed(0)}%`;
+    const vsUs = fhfaData.us5yr != null ? ` (US: ${signed(fhfaData.us5yr)})` : '';
     reasoning.push({
-      factor: `FHFA Historical Appreciation (${fhfaData.stateCode})`,
-      value: `+${app5yr.toFixed(0)}% over 5 yrs${vsUs}`,
+      factor: `Home Price Growth, ${fhfaData.stateName || fhfaData.stateCode} state-wide (FHFA)`,
+      value: `${signed(app5yr)} over 5 yrs${vsUs}`,
       benchmark: '15-25%+ (5yr) = strong appreciation',
       impact: `${fhfaScore} of 15 pts`,
       explanation: fhfaData.insight,
-    });
-  }
-
-  // Redfin Market Heat — competition signals
-  if (redfinData?.pctHomesAboveList !== null && redfinData?.pctHomesAboveList !== undefined) {
-    const pctAbove = redfinData.pctHomesAboveList;
-    const pctDrops = redfinData.pctHomesWithDrops ?? 50;
-    let redfinScore = 0;
-    if (pctAbove >= 50) redfinScore = 10;
-    else if (pctAbove >= 35) redfinScore = 8;
-    else if (pctAbove >= 20) redfinScore = 6;
-    else if (pctAbove >= 10) redfinScore = 4;
-    else redfinScore = 2;
-    // Penalty if many price drops
-    if (pctDrops > 30) redfinScore = Math.max(0, redfinScore - 3);
-    else if (pctDrops > 20) redfinScore = Math.max(0, redfinScore - 1);
-    totalScore += redfinScore;
-    maxPossibleScore += 10;
-    reasoning.push({
-      factor: 'Redfin Market Competition',
-      value: `${pctAbove.toFixed(0)}% above list, ${pctDrops.toFixed(0)}% price drops`,
-      benchmark: '35%+ above list = competitive, 20%+ drops = softening',
-      impact: `${redfinScore} of 10 pts`,
-      explanation: redfinData.insight,
     });
   }
 
@@ -552,7 +555,7 @@ function calculateSafetyScore(demographics: CensusData & GrowthData): { score: n
     explanation: abandonmentRate <= 5 ? `Minimal property abandonment (${abandonmentRate.toFixed(1)}%) indicates a well-maintained neighborhood` : `${abandonmentRate.toFixed(1)}% abandonment rate signals neighborhood decline — abandoned properties attract crime and lower surrounding property values`
   });
   
-  const vacancyRate = demographics.vacancyRate;
+  const vacancyRate = demographics.yearRoundVacancyRate ?? demographics.vacancyRate;
   let vacPenalty = 0;
   if (vacancyRate > 20) vacPenalty = 20;
   else if (vacancyRate > 15) vacPenalty = 15;
@@ -576,20 +579,19 @@ function calculateRentalPotential(
   marketData: MarketData | null | undefined,
   forecasts?: ForecastData | null
 ): { score: number; reasoning: ScoreReasoning[] } {
-  let score = 50;
+  // Base 35 so the maximum (35 + 30 yield + 20 renters + 15 rent growth) is 100 and a weak
+  // rent yield can't still produce a high score.
+  let score = 35;
   const reasoning: ScoreReasoning[] = [];
   
-  const medianHomeValue = demographics.medianHomeValue > 0 
-    ? demographics.medianHomeValue 
-    : (marketData?.medianHomeValue || 0);
-  
-  const medianRent = demographics.medianRent > 0 
-    ? demographics.medianRent 
-    : (marketData?.medianRent || 0);
+  // Same figures as the rest of the report: Zillow's current ZIP value and rent when available
+  // (marketData already prefers them), Census only as a fallback.
+  const medianHomeValue = marketData?.medianHomeValue || demographics.medianHomeValue || 0;
+  const medianRent = marketData?.medianRent || demographics.medianRent || 0;
   
   if (medianRent > 0 && medianHomeValue > 0) {
-    const annualRent = medianRent * 12;
-    const rentToPrice = (annualRent / medianHomeValue) * 100;
+    // Monthly rent as a % of value, the measure the "1% rule" refers to
+    const rentToPrice = (medianRent / medianHomeValue) * 100;
     let rtpPoints = 0;
     if (rentToPrice >= 1.0) rtpPoints = 30;
     else if (rentToPrice >= 0.8) rtpPoints = 25;
@@ -651,10 +653,10 @@ function calculateJobsScore(jobsProximity: JobsProximityData | null | undefined)
       score: 50,
       reasoning: [{
         factor: 'Jobs Proximity',
-        value: 'Data pending',
-        benchmark: 'LEHD/LODES data loads on first request per state',
-        impact: 'Default: 50/100',
-        explanation: 'Employment proximity data is being loaded from Census LEHD for this area. Score defaults to neutral until data is available.',
+        value: 'Not available',
+        benchmark: 'Census LEHD workplace jobs per tract',
+        impact: 'Not scored',
+        explanation: 'Job data for this census tract is not available, so it is left out of the overall score instead of being given a made-up value.',
       }],
     };
   }

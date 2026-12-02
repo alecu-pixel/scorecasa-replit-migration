@@ -58,7 +58,7 @@ const demoData: PropertyAnalysisResult = {
       { factor: "Overall Vacancy Rate", value: "6.8%", benchmark: "<10% = healthy, >15% = concern", impact: "No penalty", explanation: "Low vacancy rate of 6.8% indicates an occupied, active community" },
     ]},
     { label: "Walkability", score: 90, weight: 0.15, reasoning: [
-      { factor: "Nearby Amenities", value: "67 found", benchmark: "15-30+ within walking distance", impact: "Walk Score: 90/100", explanation: "67 amenities nearby makes this a very walkable area — grocery stores, restaurants, and services are easily accessible on foot" },
+      { factor: "Nearby Amenities", value: "67 found", benchmark: "15-30+ within walking distance", impact: "Walkability: 90/100", explanation: "67 amenities nearby makes this a very walkable area — grocery stores, restaurants, and services are easily accessible on foot" },
     ]},
     { label: "Rental Potential", score: 76, weight: 0.15, reasoning: [
       { factor: "Rent-to-Price Ratio", value: "0.62% ($1,450/mo rent, $282,000 home value)", benchmark: "0.8-1.0%+ (1% Rule = excellent)", impact: "+15 of 30 pts", explanation: "Moderate rental yield of 0.62% — rent of $1,450 against $282,000 home value is below the 1% rule target" },
@@ -301,7 +301,7 @@ const demoData: PropertyAnalysisResult = {
       },
       {
         title: "Premium Location with Walkability",
-        description: "With a Walk Score of 90 and 347 nearby amenities, this location offers exceptional urban convenience. Proximity to major employers, entertainment, shopping, and public transit makes it attractive for both owner-occupants and renters seeking a car-optional lifestyle."
+        description: "With a walkability score of 90 and 347 nearby amenities, this location offers exceptional urban convenience. Proximity to major employers, entertainment, shopping, and public transit makes it attractive for both owner-occupants and renters seeking a car-optional lifestyle."
       },
       {
         title: "Balanced Investment Opportunity",

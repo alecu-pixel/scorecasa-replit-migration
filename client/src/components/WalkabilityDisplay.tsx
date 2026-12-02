@@ -6,8 +6,8 @@ import type { Amenity } from '@shared/schema';
 interface WalkabilityDisplayProps {
   data: {
     walkScore: number;
-    transitScore: number;
-    bikeScore: number;
+    transitScore?: number | null;
+    bikeScore?: number | null;
     amenityCount: number;
     amenities: Amenity[];
   };
@@ -58,7 +58,7 @@ export default function WalkabilityDisplay({ data }: WalkabilityDisplayProps) {
       <div className="space-y-6">
         <div>
           <div className="flex justify-between items-baseline mb-2">
-            <span className="text-sm font-medium text-gray-400">Walk Score</span>
+            <span className="text-sm font-medium text-gray-400">Walkability</span>
             <span className={`text-3xl font-bold font-mono ${getScoreColor(data.walkScore)}`} data-testid="text-walk-score">{data.walkScore}</span>
           </div>
           <p className="text-sm text-gray-400 mb-2">
@@ -72,31 +72,35 @@ export default function WalkabilityDisplay({ data }: WalkabilityDisplayProps) {
           </div>
         </div>
 
+        {data.transitScore != null && (
         <div>
           <div className="flex justify-between items-baseline mb-2">
             <span className="text-sm font-medium text-gray-400">Transit Score</span>
-            <span className={`text-2xl font-bold font-mono ${getScoreColor(data.transitScore)}`}>{data.transitScore}</span>
+            <span className={`text-2xl font-bold font-mono ${getScoreColor(data.transitScore!)}`}>{data.transitScore!}</span>
           </div>
           <div className="h-2 bg-gray-800 rounded-full overflow-hidden">
             <div 
-              className={`h-full transition-all duration-500 ${getBarColor(data.transitScore)}`}
-              style={{ width: `${data.transitScore}%` }}
+              className={`h-full transition-all duration-500 ${getBarColor(data.transitScore!)}`}
+              style={{ width: `${data.transitScore!}%` }}
             />
           </div>
         </div>
+        )}
 
+        {data.bikeScore != null && (
         <div>
           <div className="flex justify-between items-baseline mb-2">
             <span className="text-sm font-medium text-gray-400">Bike Score</span>
-            <span className={`text-2xl font-bold font-mono ${getScoreColor(data.bikeScore)}`}>{data.bikeScore}</span>
+            <span className={`text-2xl font-bold font-mono ${getScoreColor(data.bikeScore!)}`}>{data.bikeScore!}</span>
           </div>
           <div className="h-2 bg-gray-800 rounded-full overflow-hidden">
             <div 
-              className={`h-full transition-all duration-500 ${getBarColor(data.bikeScore)}`}
-              style={{ width: `${data.bikeScore}%` }}
+              className={`h-full transition-all duration-500 ${getBarColor(data.bikeScore!)}`}
+              style={{ width: `${data.bikeScore!}%` }}
             />
           </div>
         </div>
+        )}
 
         <div className="pt-4 border-t border-gray-700">
           <div className="flex justify-between items-center mb-2">
@@ -104,7 +108,7 @@ export default function WalkabilityDisplay({ data }: WalkabilityDisplayProps) {
               <p className="text-sm text-gray-400 mb-1">Nearby Amenities</p>
               <p className="text-2xl font-bold font-mono text-cyan-400">{data.amenityCount}</p>
               <p className="text-xs text-gray-500 mt-1">
-                Within 1km radius
+                Within 1.5 km (about a 20-minute walk)
               </p>
             </div>
             {data.amenities.length > 0 && (

@@ -14,6 +14,43 @@ function calculateDistance(lat1: number, lon1: number, lat2: number, lon2: numbe
 }
 
 // Helper function to categorize amenities
+// Walk score in the spirit of Walk Score's published method: everyday needs are weighted, the
+// nearest places in each group earn points, and points fade with distance (full credit within
+// ~5 minutes' walk, 0.4 km; fading steeply after that). A long list of far-away places no longer
+// produces 100 on its own.
+const WALK_GROUPS: Array<{ match: (a: Amenity) => boolean; weights: number[] }> = [
+  { match: a => ['Supermarket', 'Grocery Store', 'Greengrocer'].includes(a.type), weights: [3] },
+  { match: a => a.category === 'Dining' || a.type === 'Bakery', weights: [0.75, 0.45, 0.25, 0.25, 0.225, 0.225, 0.225, 0.2, 0.2, 0.2] },
+  { match: a => a.category === 'Shopping' && !['Supermarket', 'Grocery Store', 'Greengrocer', 'Bakery'].includes(a.type), weights: [0.5, 0.45, 0.4, 0.35, 0.3] },
+  { match: a => a.type === 'Bank' || a.type === 'Post Office', weights: [1] },
+  { match: a => a.type === 'Park' || a.type === 'Playground', weights: [1] },
+  { match: a => a.category === 'Education', weights: [1] },
+  { match: a => a.category === 'Healthcare', weights: [1] },
+  { match: a => a.category === 'Recreation' && a.type !== 'Park' && a.type !== 'Playground', weights: [1] },
+  { match: a => a.category === 'Entertainment', weights: [1] },
+];
+const WALK_MAX = WALK_GROUPS.reduce((t, g) => t + g.weights.reduce((a, b) => a + b, 0), 0);
+
+// Full credit within 0.4 km (~5 min walk), then a steep fall-off: ~53% at 0.8 km (10 min),
+// ~8% at 1.2 km (15 min), almost nothing beyond.
+// Distances are straight-line; real walking routes are typically ~30% longer.
+const ROUTE_FACTOR = 1.3;
+function distanceFactor(straightKm: number): number {
+  const km = straightKm * ROUTE_FACTOR;
+  if (km <= 0.4) return 1;
+  const x = (km - 0.4) / 0.5;
+  return Math.exp(-x * x);
+}
+
+export function computeWalkScore(amenities: Amenity[]): number {
+  let points = 0;
+  for (const group of WALK_GROUPS) {
+    const nearest = amenities.filter(group.match).map(a => a.distance).sort((a, b) => a - b);
+    group.weights.forEach((w, i) => { if (i < nearest.length) points += w * distanceFactor(nearest[i]); });
+  }
+  return Math.round((points / WALK_MAX) * 100);
+}
+
 function categorizeAmenity(tags: any): { type: string; category: string } {
   // Shopping
   if (tags.shop === 'supermarket') return { type: 'Supermarket', category: 'Shopping' };
@@ -262,19 +299,14 @@ out center;`;
   // Sort amenities by distance
   amenities.sort((a, b) => a.distance - b.distance);
 
-  // Calculate walk score (0-100) based on amenity density
+  const walkScore = computeWalkScore(amenities);
   const amenityCount = amenities.length;
-  let walkScore = Math.min(100, Math.round(amenityCount * 1.5));
-  
-  // Adjust score based on density tiers
-  if (amenityCount < 5) walkScore = Math.min(walkScore, 30);
-  else if (amenityCount < 15) walkScore = Math.min(walkScore, 60);
-  else if (amenityCount < 30) walkScore = Math.min(walkScore, 80);
   
   return {
     walkScore,
-    transitScore: Math.round(walkScore * 0.85), // Approximation
-    bikeScore: Math.round(walkScore * 0.90), // Approximation
+    // Transit and bike scores were walkScore x 0.85 / x 0.9, not measurements, so they are no longer reported
+    transitScore: null,
+    bikeScore: null,
     amenityCount,
     amenities,
     lat,

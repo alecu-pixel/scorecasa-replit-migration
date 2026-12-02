@@ -60,7 +60,7 @@ export default function MarketDataDisplay({ data }: MarketDataDisplayProps) {
           )}
           {data.vacancyRate !== null && (
             <div>
-              <p className="text-sm text-gray-400 mb-1">Vacancy Rate</p>
+              <p className="text-sm text-gray-400 mb-1">Vacancy (year-round)</p>
               <p className="text-xl font-bold font-mono text-white">
                 {formatPercent(data.vacancyRate)}
               </p>

@@ -22,7 +22,6 @@ import { fetchSeismicRisk } from "./services/seismicRisk";
 import { fetchPropertySnapshot } from "./services/zillowProperty";
 import { getZillowZipIndex } from "./services/zillowZipIndex";
 import { queryFHFAAppreciation } from "./services/dataPipeline/fhfaDownloader";
-import { queryRedfinMarketHeat } from "./services/dataPipeline/redfinDownloader";
 import { queryIRSMigration } from "./services/dataPipeline/irsMigrationDownloader";
 import { isAuthenticated } from "./auth";
 import { isAdmin } from "./adminMiddleware";
@@ -593,8 +592,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Check for cached analysis from this month (any user)
       const cachedAnalysis = await storage.findCachedAnalysisThisMonth(addressNormalized);
       
-      // Only reuse reports built with the current data model (property-level figures added 2026-11-23)
-      if (cachedAnalysis && cachedAnalysis.resultData && 'zipMarketIndex' in (cachedAnalysis.resultData as any)) {
+      // Only reuse reports built with the current scoring model (data-quality fixes 2026-12-02)
+      if (cachedAnalysis && cachedAnalysis.resultData && (cachedAnalysis.resultData as any).scoreVersion >= 2) {
         console.log(`[Cache Hit] Returning cached analysis for: ${address} (originally by user ${cachedAnalysis.userId})`);
         
         // Deduct credit even for cached results
@@ -630,7 +629,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Call real APIs in parallel (including unified crime data)
       const results = await Promise.allSettled([
         getCensusData(zipCode),
-        getCensusGrowthData(zipCode),
+        getCensusGrowthData(zipCode, extractStateFromAddress(address)),
         calculateWalkability(address),
         fetchPropertyListings(zipCode),
         getCountyFIPS(address),
@@ -656,7 +655,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       const walkability = walkabilityResult.status === 'fulfilled'
         ? walkabilityResult.value
-        : { walkScore: 0, transitScore: 0, bikeScore: 0, amenityCount: 0, amenities: [], lat: null, lon: null };
+        : { walkScore: 0, transitScore: null, bikeScore: null, amenityCount: 0, amenities: [], lat: null, lon: null };
 
       const propertyListings = propertyResult.status === 'fulfilled'
         ? propertyResult.value
@@ -674,7 +673,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         totalHousingUnits: demographics.housingUnits || null,
         occupiedUnits: demographics.housingUnits ? demographics.housingUnits - vacantUnits : null,
         vacantUnits: demographics.housingUnits ? vacantUnits : null,
-        vacancyRate: demographics.vacancyRate ?? null,
+        // Year-round vacancy: seasonal homes (e.g. winter residents) are not empty for lack of demand
+        vacancyRate: demographics.yearRoundVacancyRate ?? demographics.vacancyRate ?? null,
       } : null;
 
       const fipsCode = fipsResult.status === 'fulfilled' ? fipsResult.value : null;
@@ -945,7 +945,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
           ? fetchSeismicRisk(resolvedLat, resolvedLon)
           : Promise.resolve(null),
         stateForPipeline ? queryFHFAAppreciation(stateForPipeline) : Promise.resolve(null),
-        stateForPipeline ? queryRedfinMarketHeat(stateForPipeline) : Promise.resolve(null),
+        // Old state-wide "market heat" (averaged all metros in the state) replaced by Zillow metro data
+        Promise.resolve(null),
         fipsCode ? queryIRSMigration(fipsCode) : Promise.resolve(null),
         censusTract ? lookupOpportunityZone(censusTract) : Promise.resolve(null),
         censusTract ? getJobsProximity(censusTract) : Promise.resolve(null),
@@ -964,7 +965,6 @@ export async function registerRoutes(app: Express): Promise<Server> {
       console.log(`[EPA] Risk: ${environmentalRiskData?.riskLevel || 'unavailable'}`);
       console.log(`[USGS] Seismic PGA: ${seismicRiskData?.pga || 'unavailable'}%g`);
       console.log(`[FHFA] State ${stateForPipeline}: 5yr appreciation ${fhfaAppreciationData?.appreciation5yr ?? 'unavailable'}%`);
-      console.log(`[Redfin] Market heat: ${redfinMarketHeatData?.marketHeat || 'unavailable'}`);
       console.log(`[IRS Migration] County ${fipsCode}: net ${irsMigrationData?.netMigration ?? 'unavailable'}`);
 
       // Calculate investment score including market data, school quality, and crime data
@@ -976,9 +976,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
         schools,
         crimeData,
         fhfaData: fhfaAppreciationData,
-        redfinData: redfinMarketHeatData,
         irsMigrationData,
         jobsProximityData,
+        // Zillow: ZIP 12-month forecast and metro-wide market pace
+        forecasts: zipIndex ? {
+          homeValueForecast: zipIndex.forecast12mPct != null
+            ? { oneYearForecast: zipIndex.forecast12mPct, currentValue: zipIndex.typicalHomeValue, forecastDate: zipIndex.forecastAsOf || '' }
+            : null,
+          marketVelocity: zipIndex.metro
+            ? { daysToClose: null, daysToPending: zipIndex.metro.medianDaysToPending, saleToListRatio: zipIndex.metro.saleToListRatio }
+            : null,
+        } : null,
+        metroName: zipIndex?.metro?.name ?? null,
+        zipCrimeScore: enrichedCrimeData?.zipLevelData?.available ? enrichedCrimeData.zipLevelData.overallScore : null,
+        zipCrimeGrade: enrichedCrimeData?.zipLevelData?.available ? enrichedCrimeData.zipLevelData.overallGrade : null,
       });
 
       // Generate AI-powered investment analysis
@@ -1104,6 +1115,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         affordabilityData,
         propertyDetails: propertySnapshot,
         zipMarketIndex: zipIndex,
+        scoreVersion: 2,
         floodRisk: floodRiskData,
         environmentalRisk: environmentalRiskData,
         seismicRisk: seismicRiskData,

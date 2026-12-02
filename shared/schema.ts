@@ -478,6 +478,7 @@ export const irsMigrationData = pgTable("irs_migration_data", {
   netMigration: integer("net_migration").default(0), // inflow - outflow
   inflowAgi: real("inflow_agi"), // Adjusted gross income of inbound movers ($000s)
   outflowAgi: real("outflow_agi"),
+  households: integer("households"), // returns filed in the county in the later year (stayers + movers in)
   createdAt: timestamp("created_at").defaultNow(),
 }, (table) => [
   index("idx_irs_county_fips").on(table.countyFips),
@@ -560,6 +561,10 @@ export interface CensusData {
   // Crime proxy metrics (Priority 1)
   povertyRate: number;
   vacancyRate: number;
+  /** Vacancy excluding seasonal/recreational homes (e.g. winter residents) */
+  yearRoundVacancyRate?: number;
+  /** Share of all homes that are seasonal/recreational (counted as vacant by the Census) */
+  seasonalHomePct?: number;
   abandonmentRate: number;
   
   // Rental & investment metrics (Priority 1)
@@ -581,6 +586,8 @@ export interface GrowthData {
   populationGrowth5yr: number;
   incomeGrowth5yr: number;
   housingGrowth5yr: number;
+  /** Which Census surveys were compared */
+  growthPeriod?: string;
 }
 
 export interface Amenity {
@@ -592,8 +599,8 @@ export interface Amenity {
 
 export interface WalkabilityData {
   walkScore: number;
-  transitScore: number;
-  bikeScore: number;
+  transitScore: number | null;
+  bikeScore: number | null;
   amenityCount: number;
   amenities: Amenity[];
   lat: number | null;
@@ -613,6 +620,8 @@ export interface ScoreBreakdown {
   score: number;
   weight: number;
   reasoning?: ScoreReasoning[];
+  /** No data: shown in the breakdown but left out of the overall score */
+  notScored?: boolean;
 }
 
 export interface PropertyListing {
@@ -1317,6 +1326,8 @@ export interface PropertyAnalysisResult {
     homeType: string | null;
     source: string;
   } | null;
+  /** Scoring model version; cached reports from older versions are not reused */
+  scoreVersion?: number;
   // Typical rent and home value for the ZIP code (Zillow Research indexes)
   zipMarketIndex?: {
     typicalRent: number | null;

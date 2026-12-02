@@ -95,8 +95,13 @@ export async function downloadFhfaHpiData(): Promise<{ success: boolean; recordC
       const level = (row.level || '').toLowerCase();
       const freq = (row.frequency || '').toLowerCase();
       const flavor = (row.hpi_flavor || '').toLowerCase();
+      const type = (row.hpi_type || '').toLowerCase();
+      const isUs = level === 'usa or census division' && (row.place_id || '') === 'USA';
+      // Only the "traditional" index: the file also has a "non-metro" index per state with a
+      // different base, and mixing the two produced swings like -40% in a year.
       return (
-        level === 'state' &&
+        (level === 'state' || isUs) &&
+        type === 'traditional' &&
         (freq === 'quarterly' || freq === 'q') &&
         flavor === 'all-transactions'
       );
@@ -115,7 +120,7 @@ export async function downloadFhfaHpiData(): Promise<{ success: boolean; recordC
       const placeName = row.place_name || row.Place_Name || '';
       const placeId = row.place_id || row.GEO_id || '';
 
-      let stateCode = STATE_NAME_TO_CODE[placeName] || STATE_FIPS_TO_CODE[placeId?.padStart(2, '0')] || null;
+      let stateCode = placeId === 'USA' ? 'US' : (STATE_NAME_TO_CODE[placeName] || STATE_FIPS_TO_CODE[placeId?.padStart(2, '0')] || null);
       if (!stateCode && placeName.length === 2) stateCode = placeName.toUpperCase();
       if (!stateCode) continue;
 

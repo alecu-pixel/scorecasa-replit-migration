@@ -40,21 +40,14 @@ function calculateCompositeScore(
   let totalScore = 0;
   let totalWeight = 0;
 
+  // The ZIP grade describes this area; the state-wide rate describes the whole state, so it is
+  // only used when there is no ZIP grade (blending them pulled every ZIP toward its state average).
   if (zipData) {
-    totalScore += zipData.overallScore * 0.60;
-    totalWeight += 0.60;
-  }
-
-  if (stateData) {
-    const stateScore = stateData.safetyScore;
-    
-    if (zipData) {
-      totalScore += stateScore * 0.40;
-      totalWeight += 0.40;
-    } else {
-      totalScore += stateScore * 0.70;
-      totalWeight += 0.70;
-    }
+    totalScore += zipData.overallScore;
+    totalWeight += 1;
+  } else if (stateData) {
+    totalScore += stateData.safetyScore;
+    totalWeight += 1;
   }
 
   if (totalWeight === 0) {
